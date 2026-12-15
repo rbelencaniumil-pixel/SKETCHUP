@@ -3,8 +3,11 @@
 #
 # A partir del bounding box real de TODO lo que hay en el modelo, genera 4 escenas:
 #   - "Planta"          -> corte horizontal (vista Top) + cotas de ancho y profundidad
-#   - "Corte_A-A"       -> corte vertical normal Y (vista Front) + cotas de alto y ancho
-#   - "Corte_B-B"       -> corte vertical normal X (vista Right) + cotas de alto y profundidad
+#   - "Corte_A-A"       -> corte vertical normal Y, pasando por el eje ROJO (Y=0, vista Front) + cotas de alto y ancho
+#   - "Corte_B-B"       -> corte vertical normal X, pasando por el eje VERDE (X=0, vista Right) + cotas de alto y profundidad
+#
+# Los cortes A-A y B-B quedan exactamente sobre los ejes rojo y verde de SketchUp
+# (X=0 / Y=0), por eso es importante que el modelo este centrado en el origen.
 #   - "Fachada_Frontal" -> elevacion sin corte + cotas de ancho y alto
 #
 # Cada escena queda lista para exportar: selecciona su pestaña y
@@ -66,33 +69,33 @@ module GardeniaPlanos
       Geom::Vector3d.new(-MARGEN_COTA, 0, 0))
     model.pages.add('Planta')
 
-    # ---------- 2) CORTE A-A (plano vertical normal Y, vista Front) ----------
-    crear_seccion(entities, 'Corte_A-A', Geom::Point3d.new(cx, cy, cz), Y_AXIS)
+    # ---------- 2) CORTE A-A (plano vertical normal Y, pasa por el eje ROJO: Y=0) ----------
+    crear_seccion(entities, 'Corte_A-A', Geom::Point3d.new(cx, 0, cz), Y_AXIS)
     vista_orto(
       Geom::Point3d.new(cx, ymin - dist, cz),
-      Geom::Point3d.new(cx, cy, cz),
+      Geom::Point3d.new(cx, 0, cz),
       Z_AXIS
     )
     acotar(entities,
-      Geom::Point3d.new(xmin, cy, zmin), Geom::Point3d.new(xmax, cy, zmin),
+      Geom::Point3d.new(xmin, 0, zmin), Geom::Point3d.new(xmax, 0, zmin),
       Geom::Vector3d.new(0, 0, -MARGEN_COTA))
     acotar(entities,
-      Geom::Point3d.new(xmin, cy, zmin), Geom::Point3d.new(xmin, cy, zmax),
+      Geom::Point3d.new(xmin, 0, zmin), Geom::Point3d.new(xmin, 0, zmax),
       Geom::Vector3d.new(-MARGEN_COTA, 0, 0))
     model.pages.add('Corte_A-A')
 
-    # ---------- 3) CORTE B-B (plano vertical normal X, vista Right) ----------
-    crear_seccion(entities, 'Corte_B-B', Geom::Point3d.new(cx, cy, cz), X_AXIS)
+    # ---------- 3) CORTE B-B (plano vertical normal X, pasa por el eje VERDE: X=0) ----------
+    crear_seccion(entities, 'Corte_B-B', Geom::Point3d.new(0, cy, cz), X_AXIS)
     vista_orto(
       Geom::Point3d.new(xmax + dist, cy, cz),
-      Geom::Point3d.new(cx, cy, cz),
+      Geom::Point3d.new(0, cy, cz),
       Z_AXIS
     )
     acotar(entities,
-      Geom::Point3d.new(cx, ymin, zmin), Geom::Point3d.new(cx, ymax, zmin),
+      Geom::Point3d.new(0, ymin, zmin), Geom::Point3d.new(0, ymax, zmin),
       Geom::Vector3d.new(0, 0, -MARGEN_COTA))
     acotar(entities,
-      Geom::Point3d.new(cx, ymin, zmin), Geom::Point3d.new(cx, ymin, zmax),
+      Geom::Point3d.new(0, ymin, zmin), Geom::Point3d.new(0, ymin, zmax),
       Geom::Vector3d.new(0, -MARGEN_COTA, 0))
     model.pages.add('Corte_B-B')
 
