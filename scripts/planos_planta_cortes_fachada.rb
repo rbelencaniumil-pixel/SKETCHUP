@@ -31,6 +31,15 @@
 #   - "Elevacion_Interior_Izquierda" / "Elevacion_Interior_Derecha" -> muros laterales
 #                                    (sobretabique, mobiliario adosado)
 #
+# CADA ESCENA MUESTRA SOLO SUS PROPIOS CORTES/COTAS: el plano de seccion y las
+# cotas de cada escena se guardan en una Tag ("Anot_<NombreEscena>") propia,
+# que se deja visible solo en esa escena y oculta en las demas. Asi, al cambiar
+# de pestaña no se ven mezclados los cortes/cotas de otras vistas.
+#
+# El script es RE-EJECUTABLE: al correrlo de nuevo borra los cortes, cotas,
+# tags y escenas que haya creado una corrida anterior (de este mismo script)
+# antes de regenerar todo, para no ir acumulando duplicados.
+#
 # Cada escena queda lista para exportar: selecciona su pestaña y
 # File > Export > 2D Graphic... > formato DWG o DXF.
 #
@@ -41,6 +50,10 @@
 # "Planta_Cielo" queda como vista Top normal: para usarla como Reflected Ceiling
 # Plan (RCP) de verdad, en AutoCAD reflejala horizontalmente (mirror en X) antes
 # de imprimir — es la convencion estandar de planta de cielo.
+#
+# Si al mirar una escena la ves en 3D/inclinada: la moviste con Orbitar. Haz
+# clic de nuevo en su pestaña para volver a la camara exacta que guardo el
+# script (las pestañas de escena siempre restauran su propia camara).
 
 module GardeniaPlanos
   ALTURA_CORTE_PLANTA = 130.cm   # alto del corte horizontal de planta (tipico: 1.20 - 1.50 m)
@@ -60,6 +73,14 @@ module GardeniaPlanos
   # de corte se ubica a esta distancia DELANTE del muro, para que la vista
   # muestre el muro y lo que esta adosado a el, sin lo que hay mas adelante.
   OFFSET_ELEVACION_INTERIOR = 15.cm
+
+  PREFIJO_TAG = 'Anot_'
+  NOMBRES_ESCENAS = [
+    'Planta', 'Planta_Cielo', 'Planta_Pavimentos',
+    'Corte_A-A', 'Corte_B-B', 'Corte_C-C',
+    'Fachada_Frontal',
+    'Elevacion_Interior_Fondo', 'Elevacion_Interior_Izquierda', 'Elevacion_Interior_Derecha',
+  ].freeze
 
   def self.crear_seccion(entities, nombre, punto, normal)
     sp = entities.add_section_plane([punto, normal])
@@ -90,10 +111,45 @@ module GardeniaPlanos
     nil
   end
 
+  # Borra lo que haya quedado de una corrida anterior de este script: los
+  # planos de corte y cotas que creamos (en cualquier tag), las escenas con
+  # los mismos nombres, y las tags "Anot_*" ya vacias. No toca el resto del
+  # modelo (muebles, luces, paredes, etc.).
+  def self.limpiar_ejecucion_anterior(model)
+    ents = model.active_entities
+    a_borrar = ents.select { |e| e.is_a?(Sketchup::SectionPlane) || e.is_a?(Sketchup::DimensionLinear) }
+    ents.erase_entities(a_borrar) unless a_borrar.empty?
+
+    NOMBRES_ESCENAS.each do |nombre|
+      pagina = model.pages[nombre]
+      model.pages.erase(pagina) if pagina
+    end
+
+    tags_viejas = model.layers.select { |l| l.name.start_with?(PREFIJO_TAG) }
+    tags_viejas.each { |t| model.layers.remove(t, true) }
+  end
+
+  # Asigna 'elementos' (plano de corte + cotas de ESTA escena) a su propia
+  # tag, deja visible solo esa tag (oculta las demas "Anot_*") y guarda la
+  # escena: asi cada pestaña solo muestra su propio corte/cotas.
+  def self.finalizar_escena(model, tags, nombre, elementos)
+    tag = tags[nombre]
+    elementos.compact.each { |e| e.layer = tag }
+    tags.each_value { |t| t.visible = false }
+    tag.visible = true
+    model.pages.add(nombre)
+  end
+
   def self.run
     model = Sketchup.active_model
     entities = model.active_entities
     model.start_operation('Generar Planta, Cortes y Fachada con cotas', true)
+
+    limpiar_ejecucion_anterior(model)
+
+    tags = {}
+    NOMBRES_ESCENAS.each { |n| tags[n] = model.layers.add("#{PREFIJO_TAG}#{n}") }
+    tags.each_value { |t| t.visible = false }
 
     caja = model.bounds
     cx, cy, cz = caja.center.x, caja.center.y, caja.center.z
@@ -105,81 +161,81 @@ module GardeniaPlanos
 
     # ---------- 1) PLANTA ----------
     z_planta = zmin + ALTURA_CORTE_PLANTA
-    crear_seccion(entities, 'Corte_Planta', Geom::Point3d.new(cx, cy, z_planta), Z_AXIS)
+    sp = crear_seccion(entities, 'Corte_Planta', Geom::Point3d.new(cx, cy, z_planta), Z_AXIS)
     vista_orto(
       Geom::Point3d.new(cx, cy, zmax + dist),
       Geom::Point3d.new(cx, cy, z_planta),
       Y_AXIS
     )
-    acotar(entities,
+    d1 = acotar(entities,
       Geom::Point3d.new(xmin, ymin, z_planta), Geom::Point3d.new(xmax, ymin, z_planta),
       Geom::Vector3d.new(0, -MARGEN_COTA, 0))
-    acotar(entities,
+    d2 = acotar(entities,
       Geom::Point3d.new(xmin, ymin, z_planta), Geom::Point3d.new(xmin, ymax, z_planta),
       Geom::Vector3d.new(-MARGEN_COTA, 0, 0))
-    model.pages.add('Planta')
+    finalizar_escena(model, tags, 'Planta', [sp, d1, d2])
 
     # ---------- 1b) PLANTA_CIELO (corte horizontal alto, cielo falso + luminarias) ----------
     z_cielo = zmax - MARGEN_CIELO
-    crear_seccion(entities, 'Corte_Planta_Cielo', Geom::Point3d.new(cx, cy, z_cielo), Z_AXIS)
+    sp = crear_seccion(entities, 'Corte_Planta_Cielo', Geom::Point3d.new(cx, cy, z_cielo), Z_AXIS)
     vista_orto(
       Geom::Point3d.new(cx, cy, zmax + dist),
       Geom::Point3d.new(cx, cy, z_cielo),
       Y_AXIS
     )
-    acotar(entities,
+    d1 = acotar(entities,
       Geom::Point3d.new(xmin, ymin, z_cielo), Geom::Point3d.new(xmax, ymin, z_cielo),
       Geom::Vector3d.new(0, -MARGEN_COTA, 0))
-    acotar(entities,
+    d2 = acotar(entities,
       Geom::Point3d.new(xmin, ymin, z_cielo), Geom::Point3d.new(xmin, ymax, z_cielo),
       Geom::Vector3d.new(-MARGEN_COTA, 0, 0))
-    model.pages.add('Planta_Cielo')
+    finalizar_escena(model, tags, 'Planta_Cielo', [sp, d1, d2])
 
     # ---------- 1c) PLANTA_PAVIMENTOS (corte horizontal muy bajo, zonificacion de piso) ----------
     z_pav = zmin + MARGEN_PAVIMENTO
-    crear_seccion(entities, 'Corte_Planta_Pavimentos', Geom::Point3d.new(cx, cy, z_pav), Z_AXIS)
+    sp = crear_seccion(entities, 'Corte_Planta_Pavimentos', Geom::Point3d.new(cx, cy, z_pav), Z_AXIS)
     vista_orto(
       Geom::Point3d.new(cx, cy, zmax + dist),
       Geom::Point3d.new(cx, cy, z_pav),
       Y_AXIS
     )
-    acotar(entities,
+    d1 = acotar(entities,
       Geom::Point3d.new(xmin, ymin, z_pav), Geom::Point3d.new(xmax, ymin, z_pav),
       Geom::Vector3d.new(0, -MARGEN_COTA, 0))
-    acotar(entities,
+    d2 = acotar(entities,
       Geom::Point3d.new(xmin, ymin, z_pav), Geom::Point3d.new(xmin, ymax, z_pav),
       Geom::Vector3d.new(-MARGEN_COTA, 0, 0))
-    model.pages.add('Planta_Pavimentos')
+    finalizar_escena(model, tags, 'Planta_Pavimentos', [sp, d1, d2])
 
     # ---------- 2) CORTE A-A (plano vertical normal Y, pasa por el eje ROJO: Y=0) ----------
-    crear_seccion(entities, 'Corte_A-A', Geom::Point3d.new(cx, 0, cz), Y_AXIS)
+    sp = crear_seccion(entities, 'Corte_A-A', Geom::Point3d.new(cx, 0, cz), Y_AXIS)
     vista_orto(
       Geom::Point3d.new(cx, ymin - dist, cz),
       Geom::Point3d.new(cx, 0, cz),
       Z_AXIS
     )
-    acotar(entities,
+    d1 = acotar(entities,
       Geom::Point3d.new(xmin, 0, zmin), Geom::Point3d.new(xmax, 0, zmin),
       Geom::Vector3d.new(0, 0, -MARGEN_COTA))
-    acotar(entities,
+    d2 = acotar(entities,
       Geom::Point3d.new(xmin, 0, zmin), Geom::Point3d.new(xmin, 0, zmax),
       Geom::Vector3d.new(-MARGEN_COTA, 0, 0))
-    model.pages.add('Corte_A-A')
+    finalizar_escena(model, tags, 'Corte_A-A', [sp, d1, d2])
 
     # ---------- 3) CORTE B-B (plano vertical normal X, pasa por el eje VERDE: X=0) ----------
-    crear_seccion(entities, 'Corte_B-B', Geom::Point3d.new(0, cy, cz), X_AXIS)
+    sp = crear_seccion(entities, 'Corte_B-B', Geom::Point3d.new(0, cy, cz), X_AXIS)
     vista_orto(
       Geom::Point3d.new(xmax + dist, cy, cz),
       Geom::Point3d.new(0, cy, cz),
       Z_AXIS
     )
-    acotar(entities,
+    d1 = acotar(entities,
       Geom::Point3d.new(0, ymin, zmin), Geom::Point3d.new(0, ymax, zmin),
       Geom::Vector3d.new(0, 0, -MARGEN_COTA))
-    acotar(entities,
+    d2 = acotar(entities,
       Geom::Point3d.new(0, ymin, zmin), Geom::Point3d.new(0, ymin, zmax),
       Geom::Vector3d.new(0, -MARGEN_COTA, 0))
-    model.pages.add('Corte_B-B')
+    finalizar_escena(model, tags, 'Corte_B-B', [sp, d1, d2])
 
     # ---------- 3b) CORTE C-C (transversal adicional, pasa por el meson/mueble principal) ----------
     mueble_principal = buscar_grupo_recursivo(model.entities, NOMBRE_MUEBLE_PRINCIPAL)
@@ -190,19 +246,19 @@ module GardeniaPlanos
       y_corte_c = cy + CORTE_C_OFFSET_Y_RESPALDO
       puts "Corte_C-C: no se encontro '#{NOMBRE_MUEBLE_PRINCIPAL}', usando CORTE_C_OFFSET_Y_RESPALDO (Y=#{y_corte_c.to_cm.round(1)} cm)."
     end
-    crear_seccion(entities, 'Corte_C-C', Geom::Point3d.new(cx, y_corte_c, cz), Y_AXIS)
+    sp = crear_seccion(entities, 'Corte_C-C', Geom::Point3d.new(cx, y_corte_c, cz), Y_AXIS)
     vista_orto(
       Geom::Point3d.new(cx, ymin - dist, cz),
       Geom::Point3d.new(cx, y_corte_c, cz),
       Z_AXIS
     )
-    acotar(entities,
+    d1 = acotar(entities,
       Geom::Point3d.new(xmin, y_corte_c, zmin), Geom::Point3d.new(xmax, y_corte_c, zmin),
       Geom::Vector3d.new(0, 0, -MARGEN_COTA))
-    acotar(entities,
+    d2 = acotar(entities,
       Geom::Point3d.new(xmin, y_corte_c, zmin), Geom::Point3d.new(xmin, y_corte_c, zmax),
       Geom::Vector3d.new(-MARGEN_COTA, 0, 0))
-    model.pages.add('Corte_C-C')
+    finalizar_escena(model, tags, 'Corte_C-C', [sp, d1, d2])
 
     # ---------- 4) FACHADA (elevacion, sin corte) ----------
     if EJE_FACHADA_FRONTAL == :y
@@ -222,9 +278,9 @@ module GardeniaPlanos
     end
 
     vista_orto(eye_fachada, Geom::Point3d.new(cx, cy, cz), Z_AXIS)
-    acotar(entities, p0, p_ancho, off_ancho)
-    acotar(entities, p0, p_alto, off_alto)
-    model.pages.add('Fachada_Frontal')
+    d1 = acotar(entities, p0, p_ancho, off_ancho)
+    d2 = acotar(entities, p0, p_alto, off_alto)
+    finalizar_escena(model, tags, 'Fachada_Frontal', [d1, d2]) # sin plano de corte (elevacion directa)
 
     # ---------- 5) ELEVACIONES INTERIORES (muro de fondo + muros laterales) ----------
     # Corte justo delante de cada muro: oculta lo que hay mas adelante y deja
@@ -232,57 +288,58 @@ module GardeniaPlanos
 
     # 5a) Muro de fondo (normalmente donde van los espejos/estaciones de corte)
     y_fondo = ymax - OFFSET_ELEVACION_INTERIOR
-    crear_seccion(entities, 'Corte_Elevacion_Fondo', Geom::Point3d.new(cx, y_fondo, cz), Y_AXIS)
+    sp = crear_seccion(entities, 'Corte_Elevacion_Fondo', Geom::Point3d.new(cx, y_fondo, cz), Y_AXIS)
     vista_orto(
       Geom::Point3d.new(cx, ymin - dist, cz),
       Geom::Point3d.new(cx, y_fondo, cz),
       Z_AXIS
     )
-    acotar(entities,
+    d1 = acotar(entities,
       Geom::Point3d.new(xmin, y_fondo, zmin), Geom::Point3d.new(xmax, y_fondo, zmin),
       Geom::Vector3d.new(0, 0, -MARGEN_COTA))
-    acotar(entities,
+    d2 = acotar(entities,
       Geom::Point3d.new(xmin, y_fondo, zmin), Geom::Point3d.new(xmin, y_fondo, zmax),
       Geom::Vector3d.new(-MARGEN_COTA, 0, 0))
-    model.pages.add('Elevacion_Interior_Fondo')
+    finalizar_escena(model, tags, 'Elevacion_Interior_Fondo', [sp, d1, d2])
 
     # 5b) Muro lateral izquierdo (sobretabique / mobiliario adosado)
     x_izq = xmin + OFFSET_ELEVACION_INTERIOR
-    crear_seccion(entities, 'Corte_Elevacion_Izquierda', Geom::Point3d.new(x_izq, cy, cz), X_AXIS)
+    sp = crear_seccion(entities, 'Corte_Elevacion_Izquierda', Geom::Point3d.new(x_izq, cy, cz), X_AXIS)
     vista_orto(
       Geom::Point3d.new(xmax + dist, cy, cz),
       Geom::Point3d.new(x_izq, cy, cz),
       Z_AXIS
     )
-    acotar(entities,
+    d1 = acotar(entities,
       Geom::Point3d.new(x_izq, ymin, zmin), Geom::Point3d.new(x_izq, ymax, zmin),
       Geom::Vector3d.new(0, 0, -MARGEN_COTA))
-    acotar(entities,
+    d2 = acotar(entities,
       Geom::Point3d.new(x_izq, ymin, zmin), Geom::Point3d.new(x_izq, ymin, zmax),
       Geom::Vector3d.new(0, -MARGEN_COTA, 0))
-    model.pages.add('Elevacion_Interior_Izquierda')
+    finalizar_escena(model, tags, 'Elevacion_Interior_Izquierda', [sp, d1, d2])
 
     # 5c) Muro lateral derecho (sobretabique / mobiliario adosado)
     x_der = xmax - OFFSET_ELEVACION_INTERIOR
-    crear_seccion(entities, 'Corte_Elevacion_Derecha', Geom::Point3d.new(x_der, cy, cz), X_AXIS)
+    sp = crear_seccion(entities, 'Corte_Elevacion_Derecha', Geom::Point3d.new(x_der, cy, cz), X_AXIS)
     vista_orto(
       Geom::Point3d.new(xmin - dist, cy, cz),
       Geom::Point3d.new(x_der, cy, cz),
       Z_AXIS
     )
-    acotar(entities,
+    d1 = acotar(entities,
       Geom::Point3d.new(x_der, ymin, zmin), Geom::Point3d.new(x_der, ymax, zmin),
       Geom::Vector3d.new(0, 0, -MARGEN_COTA))
-    acotar(entities,
+    d2 = acotar(entities,
       Geom::Point3d.new(x_der, ymin, zmin), Geom::Point3d.new(x_der, ymin, zmax),
       Geom::Vector3d.new(0, -MARGEN_COTA, 0))
-    model.pages.add('Elevacion_Interior_Derecha')
+    finalizar_escena(model, tags, 'Elevacion_Interior_Derecha', [sp, d1, d2])
 
     model.commit_operation
-    puts "EXITO: 10 escenas creadas:"
+    puts "EXITO: 10 escenas creadas (cada una con su propio corte/cotas aislado en su tag):"
     puts "  Plantas: Planta, Planta_Cielo, Planta_Pavimentos"
     puts "  Cortes:  Corte_A-A, Corte_B-B, Corte_C-C"
     puts "  Elevaciones: Fachada_Frontal, Elevacion_Interior_Fondo, Elevacion_Interior_Izquierda, Elevacion_Interior_Derecha"
+    puts "Si una escena se ve en 3D/inclinada, haz clic de nuevo en su pestaña (la moviste con Orbitar)."
     puts "Siguiente: en cada pestaña de escena, elige un Style tipo 'Hidden Line' y usa File > Export > 2D Graphic > DWG/DXF."
   end
 end
