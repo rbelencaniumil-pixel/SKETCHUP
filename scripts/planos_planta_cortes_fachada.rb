@@ -19,7 +19,9 @@
 #
 #   Los cortes A-A y B-B quedan exactamente sobre los ejes rojo y verde de
 #   SketchUp (X=0 / Y=0), por eso es importante que el modelo este centrado
-#   en el origen. Corte_C-C usa un offset configurable (ver CORTE_C_OFFSET_Y).
+#   en el origen. Corte_C-C se autoconfigura: si existe un grupo llamado
+#   'Meson_Caja_Compacto_85x50x80cm' en el modelo, corta justo por su centro;
+#   si no, usa CORTE_C_OFFSET_Y_RESPALDO.
 #
 #   ELEVACIONES:
 #   - "Fachada_Frontal"           -> elevacion de acceso (sin corte): transparencia >=70%,
@@ -47,10 +49,12 @@ module GardeniaPlanos
   EJE_FACHADA_FRONTAL = :y       # :y si la fachada principal mira hacia -Y, :x si mira hacia -X
   MARGEN_COTA = 40.cm            # separacion entre el modelo y la linea de cota
 
-  # Desplazamiento (desde el centro del modelo, eje Y) del Corte_C-C: ajusta
-  # este valor para que el plano de corte pase exactamente por tu mesón/mueble
-  # principal en tu modelo real (en la lamina de referencia quedo a -2.30m).
-  CORTE_C_OFFSET_Y = -230.cm
+  # Nombre del grupo de mueble principal (ver scripts/meson_caja_compacto.rb):
+  # si existe en el modelo, Corte_C-C se autoconfigura para pasar EXACTO por
+  # su centro. Si no se encuentra, usa este valor de respaldo (metros desde
+  # el centro del modelo, eje Y).
+  NOMBRE_MUEBLE_PRINCIPAL = 'Meson_Caja_Compacto_85x50x80cm'
+  CORTE_C_OFFSET_Y_RESPALDO = -230.cm
 
   # Separacion de las elevaciones interiores respecto del muro real: el plano
   # de corte se ubica a esta distancia DELANTE del muro, para que la vista
@@ -72,6 +76,18 @@ module GardeniaPlanos
 
   def self.acotar(entities, p1, p2, offset)
     entities.add_dimension_linear(p1, p2, offset)
+  end
+
+  # Busca un grupo por nombre en todo el modelo (recursivo, entra a grupos
+  # anidados) para no depender de en que contexto se creo originalmente.
+  def self.buscar_grupo_recursivo(entities, nombre)
+    entities.each do |e|
+      next unless e.is_a?(Sketchup::Group)
+      return e if e.name == nombre
+      encontrado = buscar_grupo_recursivo(e.entities, nombre)
+      return encontrado if encontrado
+    end
+    nil
   end
 
   def self.run
@@ -166,7 +182,14 @@ module GardeniaPlanos
     model.pages.add('Corte_B-B')
 
     # ---------- 3b) CORTE C-C (transversal adicional, pasa por el meson/mueble principal) ----------
-    y_corte_c = cy + CORTE_C_OFFSET_Y
+    mueble_principal = buscar_grupo_recursivo(model.entities, NOMBRE_MUEBLE_PRINCIPAL)
+    if mueble_principal
+      y_corte_c = mueble_principal.bounds.center.y
+      puts "Corte_C-C: se encontro '#{NOMBRE_MUEBLE_PRINCIPAL}', usando su posicion real (Y=#{y_corte_c.to_cm.round(1)} cm)."
+    else
+      y_corte_c = cy + CORTE_C_OFFSET_Y_RESPALDO
+      puts "Corte_C-C: no se encontro '#{NOMBRE_MUEBLE_PRINCIPAL}', usando CORTE_C_OFFSET_Y_RESPALDO (Y=#{y_corte_c.to_cm.round(1)} cm)."
+    end
     crear_seccion(entities, 'Corte_C-C', Geom::Point3d.new(cx, y_corte_c, cz), Y_AXIS)
     vista_orto(
       Geom::Point3d.new(cx, ymin - dist, cz),
@@ -260,7 +283,6 @@ module GardeniaPlanos
     puts "  Plantas: Planta, Planta_Cielo, Planta_Pavimentos"
     puts "  Cortes:  Corte_A-A, Corte_B-B, Corte_C-C"
     puts "  Elevaciones: Fachada_Frontal, Elevacion_Interior_Fondo, Elevacion_Interior_Izquierda, Elevacion_Interior_Derecha"
-    puts "Revisa/ajusta CORTE_C_OFFSET_Y para que Corte_C-C pase exacto por tu meson."
     puts "Siguiente: en cada pestaña de escena, elige un Style tipo 'Hidden Line' y usa File > Export > 2D Graphic > DWG/DXF."
   end
 end
