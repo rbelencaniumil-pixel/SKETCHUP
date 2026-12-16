@@ -1,14 +1,33 @@
-# Gardenia | Estilo Kids — Planta, Cortes y Fachada con cotas automaticas
+# Gardenia | Estilo Kids — Planimetria completa para la entrega a Mall Vivo El Centro
 # Autocontenido: se pega directo en la Consola de Ruby de SketchUp Pro.
 #
-# A partir del bounding box real de TODO lo que hay en el modelo, genera 4 escenas:
-#   - "Planta"          -> corte horizontal (vista Top) + cotas de ancho y profundidad
-#   - "Corte_A-A"       -> corte vertical normal Y, pasando por el eje ROJO (Y=0, vista Front) + cotas de alto y ancho
-#   - "Corte_B-B"       -> corte vertical normal X, pasando por el eje VERDE (X=0, vista Right) + cotas de alto y profundidad
+# Genera TODAS las escenas que pide la entrega ("planos de arquitectura
+# acotados: plantas, cortes y elevaciones, con materialidad y terminaciones",
+# segun el manual del mall), a partir del bounding box real de todo lo que
+# hay en el modelo:
 #
-# Los cortes A-A y B-B quedan exactamente sobre los ejes rojo y verde de SketchUp
-# (X=0 / Y=0), por eso es importante que el modelo este centrado en el origen.
-#   - "Fachada_Frontal" -> elevacion sin corte + cotas de ancho y alto
+#   PLANTAS (cortes horizontales):
+#   - "Planta"             -> layout general + mobiliario, corte a 1.30m  + cotas ancho/profundidad
+#   - "Planta_Cielo"        -> cielo falso + luminarias (Ambiental/Focal/Ornamental + emergencia)
+#   - "Planta_Pavimentos"   -> zonificacion de terminacion de piso (pavimento homogeneo)
+#
+#   CORTES (verticales, estructurales):
+#   - "Corte_A-A"  -> transversal, normal Y, pasa por el eje ROJO (Y=0)      + cotas alto/ancho
+#   - "Corte_B-B"  -> longitudinal, normal X, pasa por el eje VERDE (X=0)   + cotas alto/profundidad
+#   - "Corte_C-C"  -> transversal adicional, pasa por el MESON/mueble principal
+#                     (altura de atencion accesible, Ley 20.422 / OGUC 4.1.7.5)
+#
+#   Los cortes A-A y B-B quedan exactamente sobre los ejes rojo y verde de
+#   SketchUp (X=0 / Y=0), por eso es importante que el modelo este centrado
+#   en el origen. Corte_C-C usa un offset configurable (ver CORTE_C_OFFSET_Y).
+#
+#   ELEVACIONES:
+#   - "Fachada_Frontal"           -> elevacion de acceso (sin corte): transparencia >=70%,
+#                                    letrero, film antiexplosivo en vidrios
+#   - "Elevacion_Interior_Fondo"  -> muro de fondo (zona de espejos/estaciones): terminaciones
+#                                    y film antiexplosivo en espejos
+#   - "Elevacion_Interior_Izquierda" / "Elevacion_Interior_Derecha" -> muros laterales
+#                                    (sobretabique, mobiliario adosado)
 #
 # Cada escena queda lista para exportar: selecciona su pestaña y
 # File > Export > 2D Graphic... > formato DWG o DXF.
@@ -17,11 +36,26 @@
 # (Window > Default Tray > Styles > "Hidden Line" o similar, sin sombras ni texturas).
 #
 # Si tu "fachada principal" no mira hacia -Y, cambia EJE_FACHADA_FRONTAL a :x mas abajo.
+# "Planta_Cielo" queda como vista Top normal: para usarla como Reflected Ceiling
+# Plan (RCP) de verdad, en AutoCAD reflejala horizontalmente (mirror en X) antes
+# de imprimir — es la convencion estandar de planta de cielo.
 
 module GardeniaPlanos
   ALTURA_CORTE_PLANTA = 130.cm   # alto del corte horizontal de planta (tipico: 1.20 - 1.50 m)
+  MARGEN_CIELO = 15.cm           # separacion desde el techo real para el corte de Planta_Cielo
+  MARGEN_PAVIMENTO = 2.cm        # separacion desde el piso real para el corte de Planta_Pavimentos
   EJE_FACHADA_FRONTAL = :y       # :y si la fachada principal mira hacia -Y, :x si mira hacia -X
   MARGEN_COTA = 40.cm            # separacion entre el modelo y la linea de cota
+
+  # Desplazamiento (desde el centro del modelo, eje Y) del Corte_C-C: ajusta
+  # este valor para que el plano de corte pase exactamente por tu mesón/mueble
+  # principal en tu modelo real (en la lamina de referencia quedo a -2.30m).
+  CORTE_C_OFFSET_Y = -230.cm
+
+  # Separacion de las elevaciones interiores respecto del muro real: el plano
+  # de corte se ubica a esta distancia DELANTE del muro, para que la vista
+  # muestre el muro y lo que esta adosado a el, sin lo que hay mas adelante.
+  OFFSET_ELEVACION_INTERIOR = 15.cm
 
   def self.crear_seccion(entities, nombre, punto, normal)
     sp = entities.add_section_plane([punto, normal])
@@ -69,6 +103,38 @@ module GardeniaPlanos
       Geom::Vector3d.new(-MARGEN_COTA, 0, 0))
     model.pages.add('Planta')
 
+    # ---------- 1b) PLANTA_CIELO (corte horizontal alto, cielo falso + luminarias) ----------
+    z_cielo = zmax - MARGEN_CIELO
+    crear_seccion(entities, 'Corte_Planta_Cielo', Geom::Point3d.new(cx, cy, z_cielo), Z_AXIS)
+    vista_orto(
+      Geom::Point3d.new(cx, cy, zmax + dist),
+      Geom::Point3d.new(cx, cy, z_cielo),
+      Y_AXIS
+    )
+    acotar(entities,
+      Geom::Point3d.new(xmin, ymin, z_cielo), Geom::Point3d.new(xmax, ymin, z_cielo),
+      Geom::Vector3d.new(0, -MARGEN_COTA, 0))
+    acotar(entities,
+      Geom::Point3d.new(xmin, ymin, z_cielo), Geom::Point3d.new(xmin, ymax, z_cielo),
+      Geom::Vector3d.new(-MARGEN_COTA, 0, 0))
+    model.pages.add('Planta_Cielo')
+
+    # ---------- 1c) PLANTA_PAVIMENTOS (corte horizontal muy bajo, zonificacion de piso) ----------
+    z_pav = zmin + MARGEN_PAVIMENTO
+    crear_seccion(entities, 'Corte_Planta_Pavimentos', Geom::Point3d.new(cx, cy, z_pav), Z_AXIS)
+    vista_orto(
+      Geom::Point3d.new(cx, cy, zmax + dist),
+      Geom::Point3d.new(cx, cy, z_pav),
+      Y_AXIS
+    )
+    acotar(entities,
+      Geom::Point3d.new(xmin, ymin, z_pav), Geom::Point3d.new(xmax, ymin, z_pav),
+      Geom::Vector3d.new(0, -MARGEN_COTA, 0))
+    acotar(entities,
+      Geom::Point3d.new(xmin, ymin, z_pav), Geom::Point3d.new(xmin, ymax, z_pav),
+      Geom::Vector3d.new(-MARGEN_COTA, 0, 0))
+    model.pages.add('Planta_Pavimentos')
+
     # ---------- 2) CORTE A-A (plano vertical normal Y, pasa por el eje ROJO: Y=0) ----------
     crear_seccion(entities, 'Corte_A-A', Geom::Point3d.new(cx, 0, cz), Y_AXIS)
     vista_orto(
@@ -99,6 +165,22 @@ module GardeniaPlanos
       Geom::Vector3d.new(0, -MARGEN_COTA, 0))
     model.pages.add('Corte_B-B')
 
+    # ---------- 3b) CORTE C-C (transversal adicional, pasa por el meson/mueble principal) ----------
+    y_corte_c = cy + CORTE_C_OFFSET_Y
+    crear_seccion(entities, 'Corte_C-C', Geom::Point3d.new(cx, y_corte_c, cz), Y_AXIS)
+    vista_orto(
+      Geom::Point3d.new(cx, ymin - dist, cz),
+      Geom::Point3d.new(cx, y_corte_c, cz),
+      Z_AXIS
+    )
+    acotar(entities,
+      Geom::Point3d.new(xmin, y_corte_c, zmin), Geom::Point3d.new(xmax, y_corte_c, zmin),
+      Geom::Vector3d.new(0, 0, -MARGEN_COTA))
+    acotar(entities,
+      Geom::Point3d.new(xmin, y_corte_c, zmin), Geom::Point3d.new(xmin, y_corte_c, zmax),
+      Geom::Vector3d.new(-MARGEN_COTA, 0, 0))
+    model.pages.add('Corte_C-C')
+
     # ---------- 4) FACHADA (elevacion, sin corte) ----------
     if EJE_FACHADA_FRONTAL == :y
       eye_fachada = Geom::Point3d.new(cx, ymin - dist, cz)
@@ -121,8 +203,64 @@ module GardeniaPlanos
     acotar(entities, p0, p_alto, off_alto)
     model.pages.add('Fachada_Frontal')
 
+    # ---------- 5) ELEVACIONES INTERIORES (muro de fondo + muros laterales) ----------
+    # Corte justo delante de cada muro: oculta lo que hay mas adelante y deja
+    # ver el muro y lo adosado a el (espejos, estanterias, mobiliario fijo).
+
+    # 5a) Muro de fondo (normalmente donde van los espejos/estaciones de corte)
+    y_fondo = ymax - OFFSET_ELEVACION_INTERIOR
+    crear_seccion(entities, 'Corte_Elevacion_Fondo', Geom::Point3d.new(cx, y_fondo, cz), Y_AXIS)
+    vista_orto(
+      Geom::Point3d.new(cx, ymin - dist, cz),
+      Geom::Point3d.new(cx, y_fondo, cz),
+      Z_AXIS
+    )
+    acotar(entities,
+      Geom::Point3d.new(xmin, y_fondo, zmin), Geom::Point3d.new(xmax, y_fondo, zmin),
+      Geom::Vector3d.new(0, 0, -MARGEN_COTA))
+    acotar(entities,
+      Geom::Point3d.new(xmin, y_fondo, zmin), Geom::Point3d.new(xmin, y_fondo, zmax),
+      Geom::Vector3d.new(-MARGEN_COTA, 0, 0))
+    model.pages.add('Elevacion_Interior_Fondo')
+
+    # 5b) Muro lateral izquierdo (sobretabique / mobiliario adosado)
+    x_izq = xmin + OFFSET_ELEVACION_INTERIOR
+    crear_seccion(entities, 'Corte_Elevacion_Izquierda', Geom::Point3d.new(x_izq, cy, cz), X_AXIS)
+    vista_orto(
+      Geom::Point3d.new(xmax + dist, cy, cz),
+      Geom::Point3d.new(x_izq, cy, cz),
+      Z_AXIS
+    )
+    acotar(entities,
+      Geom::Point3d.new(x_izq, ymin, zmin), Geom::Point3d.new(x_izq, ymax, zmin),
+      Geom::Vector3d.new(0, 0, -MARGEN_COTA))
+    acotar(entities,
+      Geom::Point3d.new(x_izq, ymin, zmin), Geom::Point3d.new(x_izq, ymin, zmax),
+      Geom::Vector3d.new(0, -MARGEN_COTA, 0))
+    model.pages.add('Elevacion_Interior_Izquierda')
+
+    # 5c) Muro lateral derecho (sobretabique / mobiliario adosado)
+    x_der = xmax - OFFSET_ELEVACION_INTERIOR
+    crear_seccion(entities, 'Corte_Elevacion_Derecha', Geom::Point3d.new(x_der, cy, cz), X_AXIS)
+    vista_orto(
+      Geom::Point3d.new(xmin - dist, cy, cz),
+      Geom::Point3d.new(x_der, cy, cz),
+      Z_AXIS
+    )
+    acotar(entities,
+      Geom::Point3d.new(x_der, ymin, zmin), Geom::Point3d.new(x_der, ymax, zmin),
+      Geom::Vector3d.new(0, 0, -MARGEN_COTA))
+    acotar(entities,
+      Geom::Point3d.new(x_der, ymin, zmin), Geom::Point3d.new(x_der, ymin, zmax),
+      Geom::Vector3d.new(0, -MARGEN_COTA, 0))
+    model.pages.add('Elevacion_Interior_Derecha')
+
     model.commit_operation
-    puts "EXITO: 4 escenas creadas (Planta, Corte_A-A, Corte_B-B, Fachada_Frontal), cada una con sus cotas generales."
+    puts "EXITO: 10 escenas creadas:"
+    puts "  Plantas: Planta, Planta_Cielo, Planta_Pavimentos"
+    puts "  Cortes:  Corte_A-A, Corte_B-B, Corte_C-C"
+    puts "  Elevaciones: Fachada_Frontal, Elevacion_Interior_Fondo, Elevacion_Interior_Izquierda, Elevacion_Interior_Derecha"
+    puts "Revisa/ajusta CORTE_C_OFFSET_Y para que Corte_C-C pase exacto por tu meson."
     puts "Siguiente: en cada pestaña de escena, elige un Style tipo 'Hidden Line' y usa File > Export > 2D Graphic > DWG/DXF."
   end
 end
